@@ -7,6 +7,45 @@
   <meta name="description" content="Anamnese pediátrica com perguntas agrupadas, exame físico unificado e resumo clínico copiável.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b0e14'/%3E%3Cpath d='M18 32h28M32 18v28' stroke='%23e7b76a' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
+<style id="pp-escuro">
+/* ===== tema escuro deste site — acento #93c5fd ===== */
+:root,html,body{
+  --pp-ac:#93c5fd; --pp-bg:#0b0f16; --pp-bg2:#191d23; --pp-bg3:#23272d;
+  --pp-fg:#f2f1ee; --pp-mut:#717377; --pp-line:#2d3036; --pp-line2:#404349;
+  /* herda a intenção do site: sobrescreve o que ele declara */
+  --bg:#0b0f16 !important; --background:#0b0f16 !important; --paper:#0b0f16 !important;
+  --base:#0b0f16 !important; --fundo:#0b0f16 !important; --body-bg:#0b0f16 !important;
+  --panel:#191d23 !important; --surface:#191d23 !important; --card:#191d23 !important;
+  --bg2:#191d23 !important; --bg-2:#191d23 !important; --surface-2:#23272d !important;
+  --fg:#f2f1ee !important; --text:#f2f1ee !important; --ink:#f2f1ee !important;
+  --foreground:#f2f1ee !important; --cor-texto:#f2f1ee !important;
+  --muted:#717377 !important; --dim:#717377 !important; --sub:#717377 !important;
+  --hint:#717377 !important; --muted-foreground:#717377 !important;
+  --line:#2d3036 !important; --border:#2d3036 !important; --rule:#2d3036 !important;
+  --borda:#2d3036 !important; --divider:#2d3036 !important;
+  --accent:#93c5fd !important; --primary:#93c5fd !important; --cor:#93c5fd !important;
+  --brand:#93c5fd !important; --destaque:#93c5fd !important;
+  color-scheme:dark !important;
+}
+/* camada de segurança: só o que ficou claro sem variável */
+html,body{background:#0b0f16 !important;color:#f2f1ee !important}
+body>header,body>nav,body>aside,nav.site,header.site{
+  background:#191d23 !important;border-color:#2d3036 !important;color:#f2f1ee !important}
+body>main,body>footer{background:#0b0f16 !important;color:#f2f1ee !important}
+table th{background:#23272d !important;color:#f2f1ee !important;border-color:#2d3036 !important}
+table td{border-color:#2d3036 !important}
+input,select,textarea{
+  background:#191d23 !important;color:#f2f1ee !important;border:1px solid #404349 !important}
+input::placeholder,textarea::placeholder{color:#717377 !important}
+input:focus,select:focus,textarea:focus{border-color:#93c5fd !important}
+button:hover,.btn:hover{border-color:#93c5fd !important;color:#93c5fd !important}
+/* imagens e cores fixas muito claras: não deixar "estourar" no escuro */
+img,svg{max-width:100%}
+@media print{
+  :root,html,body{--bg:#fff !important;--fg:#000 !important;background:#fff !important;color:#000 !important}
+  body>header,body>nav,body>aside{background:#fff !important}
+}
+</style>
 </head>
 <body>
 <style id="pp-barra-voltar">
@@ -31,11 +70,9 @@ display:grid;place-items:center;font-style:normal;font-size:8px;font-weight:700}
 #pp-barra .pp-nome{margin-left:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10px;
 letter-spacing:.18em;text-transform:uppercase;color:#8a8a86;white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis;max-width:34vw}
-@media(max-width:640px){
- #pp-barra{height:54px;padding:0 10px;gap:10px}
+@media(max-width:640px){#pp-barra{height:54px;padding:0 10px;gap:10px}
  #pp-voltar{height:38px;padding:0 14px;font-size:10px;letter-spacing:.1em}
- #pp-barra .pp-nome{display:none}
-}
+ #pp-barra .pp-nome{display:none}}
 @media print{#pp-barra{display:none!important}}
 </style>
 <div id="pp-barra" role="navigation" aria-label="Retornar ao painel">
@@ -50,36 +87,26 @@ overflow:hidden;text-overflow:ellipsis;max-width:34vw}
 (function(){
 "use strict";
 var PAINEL="https://iagochaves3-cell.github.io/site-painel-pediatrico/";
-function volta(){
-  try{
-    if(window.parent&&window.parent!==window&&window.parent.PAINEL_VOLTAR){
-      window.parent.PAINEL_VOLTAR(); return;
-    }
-  }catch(e){}
-  if(document.referrer&&document.referrer.indexOf("site-painel-pediatrico")>=0){
-    history.back(); return;
-  }
+function volta(){{
+  try{{ if(window.parent&&window.parent!==window&&window.parent.PAINEL_VOLTAR){{
+    window.parent.PAINEL_VOLTAR(); return; }} }}catch(e){{}}
+  if(document.referrer&&document.referrer.indexOf("site-painel-pediatrico")>=0){{
+    history.back(); return; }}
   window.location.href=PAINEL;
-}
-(function(){
-  var b=document.getElementById("pp-barra");
-  function ajusta(){
-    var h=b.offsetHeight||60;
+}}
+(function(){{ var b=document.getElementById("pp-barra");
+  function ajusta(){{ var h=b.offsetHeight||60;
     document.body.style.setProperty("padding-top",h+"px","important");
-    document.body.style.setProperty("box-sizing","border-box","important");
-  }
-  ajusta();
-  window.addEventListener("resize",ajusta);
-  window.addEventListener("load",ajusta);
-})();
+    document.body.style.setProperty("box-sizing","border-box","important"); }}
+  ajusta(); window.addEventListener("resize",ajusta); window.addEventListener("load",ajusta);
+}})();
 document.getElementById("pp-voltar").addEventListener("click",volta);
-document.addEventListener("keydown",function(e){
-  if(e.key==="Escape"&&!e.defaultPrevented) volta();
-});
-})();
+document.addEventListener("keydown",function(e){{
+  if(e.key==="Escape"&&!e.defaultPrevented) volta(); }});
+}})();
 </script>
 
-  <header class="topbar">
+<header class="topbar">
     <div class="brand">
       <div class="wordmark" aria-hidden="true"><span class="mark">A</span><span class="signature">pediátrica</span></div>
       <h1>Anamnese Pediátrica <em>Guiada</em></h1>
