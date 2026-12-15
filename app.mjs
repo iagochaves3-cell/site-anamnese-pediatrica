@@ -325,24 +325,48 @@ const statusClause = (kind,status,details) => {
 
 export const examLabels = Object.freeze({general:'Estado geral',neurological:'SN',skull:'Crânio',otoscopy:'Otoscopia',oroscopy:'Oroscopia',rhinoscopy:'Rinoscopia anterior',neck:'Linfonodos/pescoço',respiratory:'SR',cardiovascular:'SCV',abdomen:'SD',skin:'Pele e fâneros',locomotor:'Aparelho locomotor'});
 const normalized = value => clean(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+// Unidades de idade: singular quando o valor é exatamente 1 ("1 ano", "1 mês", "1 dia", "1 semana").
+const ageUnitLabels = {a:['ano','anos'],m:['mês','meses'],d:['dia','dias'],s:['semana','semanas']};
+const ageUnitKey = unit => {
+  const u=normalized(unit);
+  return /^a/.test(u)?'a':/^m/.test(u)?'m':/^d/.test(u)?'d':/^s/.test(u)?'s':'';
+};
+const ageUnitText = (value,unit) => {
+  const key=ageUnitKey(unit);
+  if(!key) return clean(unit);
+  return ageUnitLabels[key][Number(clean(value).replace(',','.'))===1?0:1];
+};
 const compactAge = state => {
   const raw=clean(state.ageValue);
-  const match=raw.match(/^(\d+(?:[.,]\d+)?)\s*(a|anos?|m|mes(?:es)?|d|dias?)$/i);
-  if(!match) return {value:raw,unit:clean(state.ageUnit)};
-  const unit=match[2].toLowerCase();
-  return {value:match[1],unit:unit.startsWith('a')?'anos':unit.startsWith('m')?'meses':'dias'};
+  const match=raw.match(/^(\d+(?:[.,]\d+)?)\s*(a|anos?|m|mes(?:es)?|mês|d|dias?|sem(?:anas?)?)$/iu);
+  if(!match) return {value:raw,unit:ageUnitText(raw,state.ageUnit)};
+  return {value:match[1],unit:ageUnitText(match[1],match[2])};
 };
+// Converte a idade digitada em meses. Aceita "6m", "3 anos", "20d", "3 semanas" e
+// combinações como "1 ano e 6 meses" ou "2a6m". Retorna null quando não for possível interpretar.
 const ageInMonths = state => {
-  const age=compactAge(state);
-  state={...state,ageValue:age.value,ageUnit:age.unit};
-  const value=Number(clean(state.ageValue).replace(',','.'));
-  if(!clean(state.ageValue) || !Number.isFinite(value) || value<0) return null;
-  return state.ageUnit==='anos'?value*12:state.ageUnit==='meses'?value:state.ageUnit==='dias'?value/30.4375:null;
+  const raw=clean(state.ageValue);
+  if(!raw) return null;
+  const text=/[a-zà-ú]/iu.test(raw)?raw:`${raw} ${clean(state.ageUnit)}`;
+  const token=/(\d+(?:[.,]\d+)?)\s*(anos?|meses|mes|mês|dias?|semanas?|sem|a|m|d)(?![\p{L}])/giu;
+  let months=0,found=false;
+  const rest=text.replace(token,(_,number,unit)=>{
+    const value=Number(number.replace(',','.'));
+    const key=ageUnitKey(unit);
+    months+=key==='a'?value*12:key==='m'?value:key==='d'?value/30.4375:value*7/30.4375;
+    found=true;
+    return ' ';
+  });
+  // Só podem sobrar separadores entre as partes (espaço, vírgula e o conectivo "e"); qualquer outro resto ("-2a", ".5a") invalida a idade.
+  if(!found || rest.replace(/\be\b/giu,'').replace(/[\s,]/gu,'')!=='') return null;
+  return Number.isFinite(months) && months>=0 ? months : null;
 };
+// Hipotensão sistólica (PALS 2020): <60 neonato, <70 lactente, <70 + 2 x idade em anos de 1 a 10 anos, <90 acima de 10 anos.
+const systolicHypotensionLimit = months => months<1 ? 60 : months<12 ? 70 : months<120 ? 70+2*Math.floor(months/12) : 90;
 const isTce = state => /\btce\b|trauma(?:tismo)?\s+(?:cranio|craniano|de cranio)|bateu (?:a )?cabeca/.test(normalized(state.chiefComplaint));
 const isOrthopedic = state => /trauma (?:em |de |no |na )?(?:membro|articulacao)|fratura|entorse|luxacao|dor articular|artrite|claudicacao|dor (?:no|na|em) (?:joelho|cotovelo|punho|tornozelo|ombro|quadril)/.test(normalized(state.chiefComplaint)) || selected(state.locomotorSymptoms).some(item=>['trauma em membro ou articulação','dor óssea, muscular ou articular'].includes(item));
 
-export function getExamTemplate(state = {}) {
+export function getExamTemplate(state = {}, options = {}) {
   const model={...normalTemplate};
   const months=ageInMonths(state);
   if(months===null || months<24) model.neurological=model.neurological.replace('Força muscular 5/5 globalmente, com tônus preservado. ','Tônus preservado. ');
@@ -355,20 +379,55 @@ export function getExamTemplate(state = {}) {
       'Sensibilidade superficial avaliada com respostas simétricas aos estímulos.',
       months!==null && months>=24?'Quando aplicáveis e avaliadas, sensibilidade palestésica e provas cerebelares preservadas, sem dismetria, disdiadococinesia ou tremores. Marcha avaliada estável, sem ataxia ou desvios. Reflexos osteotendíneos presentes e simétricos; resposta cutâneo-plantar flexora bilateral.':'',
       'Sem déficit neurológico focal evidente. Sem rigidez de nuca ou outros sinais meníngeos.',
-      months!==null && months<9?'Fontanela anterior normopalpável, sem retrações ou abaulamentos. Reflexos primitivos examinados compatíveis com a faixa etária.':''
+      // A fontanela anterior permanece aberta em cerca de metade das crianças até ~16 meses (Pindrik et al., Clin Pediatr 2014).
+      months!==null && months<18?'Fontanela anterior normopalpável, sem retrações ou abaulamentos.':'',
+      months!==null && months<9?'Reflexos primitivos examinados compatíveis com a faixa etária.':''
     ].filter(Boolean);
     model.neurological=neuro.join(' ');
     model.skull='Crânio sem deformidades ou afundamentos palpáveis. Ausência de sinais clínicos de fratura de base do crânio. Sem dor difusa à palpação do escalpo.';
   }
   if(isOrthopedic(state)) model.locomotor='Marcha, quando aplicável, e postura preservadas, alinhamento corporal adequado e simetria bilateral dos membros. Ausência de deformidades, edema, sinais inflamatórios, dor à palpação, limitação da amplitude de movimento ou instabilidade articular. Movimentos ativos e passivos avaliados completos e indolores. Avaliações sensitiva, motora e vascular preservadas, com pulsos periféricos palpáveis e simétricos. Sem alterações nos testes especiais efetivamente realizados.';
+  if(options.contextOnly) return model;
   const gcs=Number(clean(state.neuroGcs).match(/^\d+(?:[.,]\d+)?/)?.[0]?.replace(',','.'));
   if(clean(state.neuroGcs) && Number.isFinite(gcs) && gcs<15) {delete model.neurological;delete model.general;}
   const saturation=Number(clean(state.saturation).replace(',','.'));
   if((clean(state.saturation) && saturation<95) || state.saturationContext==='O₂ suplementar') {delete model.respiratory;delete model.general;}
+  // Febre: temperatura axilar >= 37,5 °C (>= 38 °C oral/retal) — SBP, Documento Científico nº 206/2025.
   const temperature=Number(clean(state.temperature).replace(',','.'));
-  if(clean(state.temperature) && (temperature>=38 || temperature<36)) delete model.general;
+  if(clean(state.temperature) && (temperature>=37.5 || temperature<36)) delete model.general;
+  // Auditoria 13/11/2026: o modelo normal não pode afirmar normocardia, eupneia ou boa perfusão
+  // quando FC, FR ou TEC medidos estão fora da faixa de vigília PALS/AHA 2020 ou a idade não permite conferir.
+  const band=vitalBand(months);
+  const heart=Number(clean(state.heartRate).replace(',','.'));
+  if(clean(state.heartRate) && (!band || !Number.isFinite(heart) || heart<band.hr[0] || heart>band.hr[1])) {delete model.cardiovascular;delete model.general;}
+  const resp=Number(clean(state.respRate).replace(',','.'));
+  if(clean(state.respRate) && (!band || !Number.isFinite(resp) || resp<band.rr[0] || resp>band.rr[1])) {delete model.respiratory;delete model.general;}
+  const refill=Number(clean(state.capillaryRefill).replace(',','.').replace(/\s*s(?:egundos?)?$/i,''));
+  let perfusionAltered=false;
+  if(clean(state.capillaryRefill) && (!Number.isFinite(refill) || refill>2)) {delete model.cardiovascular;delete model.skin;delete model.general;perfusionAltered=true;}
+  // Hipotensão sistólica (PALS 2020): sem idade não há como conferir, então a frase-padrão também é omitida.
+  const systolic=Number(clean(state.bloodPressure).match(/^\s*(\d{1,3}(?:[.,]\d+)?)\s*(?:\/|x|X)/)?.[1]?.replace(',','.'));
+  if(clean(state.bloodPressure).match(/^\s*\d{1,3}(?:[.,]\d+)?\s*(?:\/|x|X)/) && (months===null || systolic<systolicHypotensionLimit(months))) {delete model.cardiovascular;delete model.general;perfusionAltered=true;}
+  // O modelo locomotor ortopédico afirma "avaliação vascular preservada, com pulsos periféricos palpáveis": com TEC
+  // prolongado ou hipotensão, é retirado para que o achado examinado seja descrito.
+  if(perfusionAltered && isOrthopedic(state)) delete model.locomotor;
   return model;
 }
+
+// Texto da prévia do modelo; a confirmação guarda esta prévia e só vale enquanto ela não mudar.
+export const examPreviewText = state => Object.entries(getExamTemplate(state)).map(([id,value])=>`- ${examLabels[id]}: ${value}`).join('\n');
+const examConfirmationCurrent = state => state.examTemplateConfirmed==='sim' && (!clean(state.examTemplatePreview) || state.examTemplatePreview===examPreviewText(state));
+
+// Faixas de vigília PALS/AHA 2020 (FC em bpm; FR em irpm). Fora da faixa, o modelo do sistema é retirado.
+const vitalBand = months => {
+  if(months===null || !Number.isFinite(months)) return null;
+  if(months<1) return {hr:[100,205],rr:[30,53]};
+  if(months<12) return {hr:[100,180],rr:[30,53]};
+  if(months<36) return {hr:[98,140],rr:[22,37]};
+  if(months<72) return {hr:[80,120],rr:[20,28]};
+  if(months<144) return {hr:[75,118],rr:[18,25]};
+  return {hr:[60,100],rr:[12,20]};
+};
 
 const systemAliases = {
   general:/^(?:estado geral|ectoscopia geral|geral|eg)\b/,
@@ -418,12 +477,12 @@ export function parsePhysicalExamChanges(value) {
 export function createPhysicalExam(state = {}) {
   const vitals=[
     labeled(`SatO₂${state.saturationContext==='ar ambiente'?' aa':state.saturationContext==='O₂ suplementar'?' em O₂ suplementar':''}`,state.saturation,'%'),
-    labeled('FC',state.heartRate,' bpm'),labeled('FR',state.respRate,' irpm'),labeled('TEC',state.capillaryRefill,' segundos'),
-    labeled('Temperatura',state.temperature,' °C'),labeled('ECGp',state.neuroGcs),labeled('PA',state.bloodPressure,' mmHg'),
+    labeled('FC',state.heartRate,' bpm'),labeled('FR',state.respRate,' irpm'),labeled('TEC',clean(state.capillaryRefill).replace('.',','),' segundos'),
+    labeled('Temperatura',clean(state.temperature).replace('.',','),' °C'),labeled('ECGp',state.neuroGcs),labeled('PA',state.bloodPressure,' mmHg'),
     labeled('Glicemia',state.glucose,' mg/dL'),labeled('ECG',state.ecg)
   ].filter(Boolean);
   const manual=parsePhysicalExamChanges(state.physicalExamChanges);
-  const model=state.examTemplateConfirmed==='sim'?getExamTemplate(state):{};
+  const model=examConfirmationCurrent(state)?getExamTemplate(state):{};
   // Preserve caller-supplied exam findings; no old per-system inputs remain in the UI.
   const explicit={};
   for(const id of Object.keys(examLabels)) if(clean(state[id])) explicit[id]=clean(state[id]);
@@ -432,7 +491,11 @@ export function createPhysicalExam(state = {}) {
   // but suppresses the broad "bom estado geral" sentence to avoid contradiction.
   if(manual.some(record=>!record.systems.length)) delete model.general;
   for(const id of Object.keys(explicit)) delete model[id];
-  if(explicit.respiratory===normalTemplate.respiratory && !Object.hasOwn(getExamTemplate(state),'respiratory')) delete explicit.respiratory;
+  // Cópia exata do modelo do contexto (idade, TCE, queixa ortopédica) sai quando os sinais medidos retiraram o sistema;
+  // o modelo geral e o texto redigido pelo profissional ficam.
+  const templateForSigns=getExamTemplate(state);
+  const contextTemplate=getExamTemplate(state,{contextOnly:true});
+  for(const id of Object.keys(explicit)) if(explicit[id]===contextTemplate[id] && !Object.hasOwn(templateForSigns,id)) delete explicit[id];
   if(manual.some(record=>record.systems.includes('neurological') && /sonol|hiporrespons|coma|convuls|paresia|plegia/.test(normalized(record.text)))) delete model.general;
   const directedNeuro=[['neuroPupils','as pupilas apresentaram'],['neuroOcular','os movimentos oculares apresentaram'],['neuroCranial','os pares cranianos e a face apresentaram'],['neuroMotor','a força e a motricidade apresentaram'],['neuroTone','o tônus e os movimentos apresentaram'],['neuroSensory','a sensibilidade apresentou'],['neuroCerebellar','a coordenação apresentou'],['neuroGait','a marcha e o equilíbrio apresentaram'],['neuroReflexes','os reflexos apresentaram'],['neuroMeningeal','quanto a foco e meningismo, observou-se'],['neuroSkull','no crânio e escalpo, observou-se'],['neuroFontanelle','a fontanela apresentou'],['neuroPrimitive','os reflexos primitivos apresentaram'],['neuroOther','adicionalmente, observou-se']].map(([id,prefix])=>detailClause(prefix,state[id])).filter(Boolean);
   if(directedNeuro.length) {explicit.neurological=directedNeuro.map(sentence).join(' ');delete model.neurological;}
@@ -512,7 +575,10 @@ export function createSummary(state = {}) {
   state={...state};
   const ageEntry=compactAge(state);
   state.ageValue=ageEntry.value; state.ageUnit=ageEntry.unit;
-  state.weight=clean(state.weight).replace(/\s*kg$/i,'');
+  // Peso: aceita "14", "14 kg" ou valor em gramas ("3200 g"), que não recebe o sufixo "kg".
+  const weightGrams=clean(state.weight).match(/^(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramas?)$/i);
+  state.weight=weightGrams?'':clean(state.weight).replace(/\s*kg$/i,'');
+  const weightText=weightGrams?`${weightGrams[1]} g`:clean(state.weight)?`${clean(state.weight)} kg`:'';
   const denies=value=>/^nega[.!]?$/i.test(clean(value));
   for(const [detail,status] of [['allergyDetails','allergyStatus'],['comorbidityDetails','comorbidityStatus'],['familyHistoryDetails','familyHistoryStatus'],['personalHistoryDetails','personalHistoryStatus']]) {
     if(!state[status] && denies(state[detail])) {
@@ -523,7 +589,7 @@ export function createSummary(state = {}) {
   const age = clean(state.ageValue) ? `${clean(state.ageValue)}${clean(state.ageUnit) ? ` ${clean(state.ageUnit)}` : ''}` : '';
   const identityClauses = [];
   if (age) identityClauses.push(`com ${age}`);
-  if (clean(state.weight)) identityClauses.push(`peso de ${clean(state.weight)} kg`);
+  if (weightText) identityClauses.push(`peso de ${weightText}`);
   if (clean(state.sex)) identityClauses.push(`sexo ${lowerFirst(state.sex)}`);
 
   const antecedents = [
@@ -706,6 +772,8 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[char]));
 }
 
+const examTemplateStaleMessage='O modelo mudou com os dados informados; confira e confirme de novo.';
+
 function fieldHtml(field, state) {
   const full = field.full ? ' full' : '';
   const value = state[field.id] ?? field.defaultValue ?? (field.type === 'checklist' ? [] : '');
@@ -725,10 +793,10 @@ function fieldHtml(field, state) {
     return `<div class="field${full}"><label for="${escapeHtml(field.id)}">${escapeHtml(field.label)}</label>${questionsHelp?`<small class="field-help" id="${field.id}-help">${escapeHtml(field.placeholder)}</small>`:''}<textarea id="${escapeHtml(field.id)}" name="${escapeHtml(field.id)}" ${questionsHelp?`aria-describedby="${field.id}-help"`:''} placeholder="${escapeHtml(questionsHelp?'Registre as respostas e os achados pertinentes.':field.placeholder)}">${escapeHtml(value)}</textarea></div>`;
   }
   if (field.type === 'examTemplate') {
-    const model=getExamTemplate(state);
-    const preview=Object.entries(model).map(([id,value])=>`- ${examLabels[id]}: ${value}`).join('\n');
+    const preview=examPreviewText(state);
+    const stale=value==='sim' && !examConfirmationCurrent(state);
     const reflexReference=`<details class="reflex-reference"><summary>Reflexos primitivos — referência para lactentes</summary><p>Faixas aproximadas para interpretar o exame; registrar somente os reflexos efetivamente avaliados e considerar a idade corrigida nos prematuros.</p><table><thead><tr><th scope="col">Reflexo</th><th scope="col">Integração / evolução habitual</th></tr></thead><tbody><tr><td>Moro</td><td>Diminui a partir de cerca de 2 meses; habitualmente integrado até 6 meses.</td></tr><tr><td>Preensão palmar</td><td>Cerca de 5–6 meses.</td></tr><tr><td>Preensão plantar</td><td>Cerca de 9–12 meses.</td></tr><tr><td>Tônico-cervical assimétrico</td><td>Cerca de 5–7 meses.</td></tr><tr><td>Busca</td><td>Cerca de 4 meses.</td></tr><tr><td>Sucção reflexa</td><td>O componente primitivo se integra no primeiro semestre; a sucção funcional permanece.</td></tr><tr><td>Marcha automática</td><td>Cerca de 2 meses.</td></tr><tr><td>Resposta plantar extensora (Babinski)</td><td>Pode ser fisiológica até 24 meses, com transição frequentemente entre 12 e 24 meses.</td></tr></tbody></table><p class="reflex-sources">Referências: <a href="https://www.healthychildren.org/English/ages-stages/baby/Pages/Newborn-Reflexes.aspx" target="_blank" rel="noopener noreferrer">AAP</a> · <a href="https://www.saude.pr.gov.br/sites/default/arquivos_restritos/files/documento/2020-04/neurodesenvolvimentoaulasesa.pdf" target="_blank" rel="noopener noreferrer">SESA-PR / Sociedade Paranaense de Pediatria</a> · <a href="https://medlineplus.gov/ency/article/003294.htm" target="_blank" rel="noopener noreferrer">MedlinePlus</a></p></details>`;
-    return `<div class="field full"><details class="normal-model" open><summary>Modelo completo do exame físico</summary><pre>${escapeHtml(preview)}</pre><label class="check"><input type="checkbox" name="${field.id}" value="sim" ${value==='sim'?'checked':''}><span>Examinei e conferi os achados do modelo aplicáveis à idade. Aplicar o modelo confirmado ao resumo; valores preenchidos e alterações registradas têm prioridade. Sinais vitais ausentes não são preenchidos automaticamente.</span></label>${reflexReference}</details></div>`;
+    return `<div class="field full"><details class="normal-model" open><summary>Modelo completo do exame físico</summary><pre>${escapeHtml(preview)}</pre><label class="check"><input type="checkbox" name="${field.id}" value="sim" ${value==='sim'&&!stale?'checked':''}><span>Examinei e conferi os achados do modelo aplicáveis à idade. Aplicar o modelo confirmado ao resumo; valores preenchidos e alterações registradas têm prioridade. Sinais vitais ausentes não são preenchidos automaticamente.</span></label><small class="field-help" id="examTemplateStatus" role="status" aria-live="polite">${stale?examTemplateStaleMessage:''}</small>${reflexReference}</details></div>`;
   }
   const attributes = [['type',field.inputType||'text'],['min',field.min],['max',field.max],['step',field.step]].filter(([,v])=>v!==undefined).map(([k,v])=>`${k}="${escapeHtml(v)}"`).join(' ');
   return `<div class="field${full}"><label for="${escapeHtml(field.id)}">${escapeHtml(field.label)}${field.suffix?` (${escapeHtml(field.suffix)})`:''}</label><input id="${escapeHtml(field.id)}" name="${escapeHtml(field.id)}" ${attributes} value="${escapeHtml(value)}" placeholder="${escapeHtml(field.placeholder)}" autocomplete="off"></div>`;
@@ -784,6 +852,8 @@ function startWizard() {
     progress.setAttribute('aria-valuemax',String(active.length));
     progress.setAttribute('aria-valuenow',String(index+1));
     $('questionCard').innerHTML = questionHtml(question,state,index);
+    const examCheck=$('questionCard').querySelector('details.normal-model input[name="examTemplateConfirmed"]');
+    if(examCheck && !examCheck.checked && state.examTemplateConfirmed==='sim') { state.examTemplateConfirmed=''; state.examTemplatePreview=''; }
     $('prev').disabled = index === 0;
     $('prevTop').disabled = $('prev').disabled;
     $('next').disabled = false;
@@ -857,12 +927,34 @@ function startWizard() {
   $('prev').addEventListener('click',retreatStep);
   $('prevTop').addEventListener('click',retreatStep);
 
-  $('anamnesisForm').addEventListener('input',()=>{
+  function syncExamPreview(target) {
+    const box=$('questionCard').querySelector('details.normal-model');
+    if(!box) return;
+    const preview=examPreviewText(state);
+    const pre=box.querySelector('pre');
+    if(pre && pre.textContent!==preview) pre.textContent=preview;
+    const check=box.querySelector('input[name="examTemplateConfirmed"]');
+    const status=box.querySelector('#examTemplateStatus');
+    if(!check) return;
+    if(!check.checked) { state.examTemplatePreview=''; return; }
+    if(target===check) { state.examTemplatePreview=preview; if(status) status.textContent=''; return; }
+    if(clean(state.examTemplatePreview) && state.examTemplatePreview!==preview) {
+      check.checked=false; state.examTemplateConfirmed=''; state.examTemplatePreview='';
+      if(status) status.textContent=examTemplateStaleMessage;
+      return;
+    }
+    state.examTemplatePreview=preview;
+    if(status) status.textContent='';
+  }
+
+  $('anamnesisForm').addEventListener('input',event=>{
     saveCurrent();
+    syncExamPreview(event.target);
     if (completed) renderSummary();
   });
-  $('anamnesisForm').addEventListener('change',()=>{
+  $('anamnesisForm').addEventListener('change',event=>{
     saveCurrent();
+    syncExamPreview(event.target);
     if (completed) renderSummary();
   });
 
